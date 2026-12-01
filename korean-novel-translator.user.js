@@ -3,7 +3,7 @@
 // @name:ja      イカ墨翻訳
 // @namespace    ikasumi-novel-tl
 // @author       イカ墨
-// @version      10.6.23
+// @version      10.6.24
 // @description  韓国語・中国語・英語の小説を、ページを開いたまま自然な日本語に翻訳。漫画・ウェブトゥーンの吹き出しも翻訳（WTモード）
 // @match        *://*.ridibooks.com/*
 // @match        *://page.kakao.com/*
@@ -1600,7 +1600,7 @@ ${curLang() === 'ko' ? '- 敬語かタメ口かは、人物の設定やメモで
   }
 
   // ctx：その話の中で毎回同じ部分（キャッシュされる）／msg：塊ごとに変わる部分
-  function buildUser(c, whole, ref, refLabel, body) {
+  function buildUser(c, whole, ref, refLabel, body, wholeLabel) {
     let user = `【ページタイトル】${pageTitle()}\n\n`;
     if (c.instructions.trim()) user += `【追加の指示（必ず従う。作品名の指定がある行は、ページタイトルが一致する作品にだけ適用）】\n${c.instructions.trim()}\n\n`;
     const sn = styleOf(c).note;
@@ -1610,7 +1610,7 @@ ${curLang() === 'ko' ? '- 敬語かタメ口かは、人物の設定やメモで
     if (sheet) user += `【この作品の人物・用語メモ（訳語・一人称・呼び方はこれに合わせる。ただし敬語かタメ口かは、メモではなく毎回原文の言い方に合わせる。例：韓国語の습니다体は丁寧語。요で終わる해요体も丁寧語なので、柔らかめの「です・ます」（〜ですよ、〜ますね）にして「〜だよ」「〜じゃん」にはしない。반말はタメ口）】\n${sheet}\n\n`;
     const tail = prevTail();
     if (tail) user += `【この作品の前に読んだ話の最後の訳文（話の続きとして、文体・呼称・一人称をそろえる。ここは訳さない）】\n${tail}\n\n`;
-    if (whole) user += `【この話の原文全体（文脈把握用。ここは訳さない）】\n${whole}\n\n`;
+    if (whole) user += `【${wholeLabel || 'この話の原文全体'}（文脈把握用。ここは訳さない）】\n${whole}\n\n`;
     let msg = '';
     if (ref) msg += `【${refLabel}（文体・呼称・一人称を合わせる）】\n${ref.slice(-1500)}\n\n`;
     // 口調の念押し（訳す文のすぐ前に置くと守られやすい。ctx側に入れないのはキャッシュを壊さないため）
@@ -2505,7 +2505,26 @@ ${bodyHtml}
       const groups = makeChunks(redo.map(i => srcs[i].length), Math.min(chunkOf(c), 3000)).map(g => g.map(j => redo[j]));
       await pool(Math.max(1, +c.parallel || 1), groups.length, async g => {
         const ids = groups[g];
-        const user = buildUser(c, whole, ref, 'この話の冒頭の訳文', ids.map(i => `[[${i + 1}]] ${srcs[i]}`).join('\n\n'));
+        // 直す段落が少ないときは、原文全体の代わりに前後の段落だけを付ける（同じ文脈で、送る量を減らす）
+        let w = whole, r = ref, rl = 'この話の冒頭の訳文', wl = '';
+        try {
+          if (whole) {
+            const near = new Set();
+            for (const i of ids) {
+              for (let j = i - 1, n = 0; j >= 0 && n < 500 && i - j <= 8; j--) { near.add(j); n += srcs[j].length; }
+              near.add(i);
+              for (let j = i + 1, n = 0; j < srcs.length && n < 500 && j - i <= 8; j++) { near.add(j); n += srcs[j].length; }
+            }
+            const idx = [...near].sort((a, b) => a - b);
+            const ctxSrc = idx.map(j => srcs[j]).join('\n\n');
+            if (ctxSrc.length < whole.length * 0.7) {
+              w = ctxSrc; wl = '直す段落の前後の原文';
+              const done = idx.filter(j => !ids.includes(j) && tr[j] != null && !needsFix(tr[j], srcs[j])).map(j => stripTags(tr[j]));
+              if (done.length) { r = done.join('\n\n'); rl = '前後の段落の訳文'; }
+            }
+          }
+        } catch { w = whole; r = ref; rl = 'この話の冒頭の訳文'; wl = ''; }
+        const user = buildUser(c, w, r, rl, ids.map(i => `[[${i + 1}]] ${srcs[i]}`).join('\n\n'), wl);
         user.msg += OUT_ZH ? `\n\n（注意：上次这些段落以${LZ().name}返回。请务必在每个段落开头加上 [[编号]]，全部译成中文，不要留下任何${LZ().name}。）` : OUT_EN ? `\n\n(Note: last time these paragraphs came back in ${LE().name}. Always start each paragraph with its [[number]] and translate everything into English, leaving no ${LE().name}.)` : `\n\n（注意：前回これらの段落は${L().name}のまま返ってきました。必ず各段落の先頭に [[番号]] を付け、${L().name}を一文字も残さず日本語だけで訳してください）`;
         try {
           const m = parseNum(await withRetry(mm => llm(c, sysNum(), user, mm), modelList(c), (...a) => ui.toast(waitMsg(...a))));
@@ -3521,7 +3540,11 @@ ${body}</main></body></html>`;
     }
     if (need.length < srcs.length) { applyTr(els, tr); ui.toast(`記録にある${srcs.length - need.length}段落はそのまま表示、残り${need.length}段落を翻訳します`, 2500); }
     const chunks = makeChunks(need.map(i => srcs[i].length), chunkOf(c), c.quickStart).map(g => g.map(j => need[j]));
-    const whole = (chunks.length > 1 || need.length < srcs.length) && src.length <= 30000 ? src : '';
+    // 原文全体（文脈用）は、分けて送るときか、一部だけ訳すときに付ける。訳す部分が原文の7割以上なら、それ自体がほぼ原文全体なので付けない（同じ文を二重に送らない）
+    const ctxWhole = src.length <= 30000 ? src : '';
+    const needLen = need.reduce((a, i) => a + srcs[i].length, 0), allLen = srcs.reduce((a, s) => a + s.length, 0) || 1;
+    const whole = (chunks.length > 1 || (need.length < srcs.length && needLen < allLen * 0.7)) ? ctxWhole : '';
+    const fixWhole = (chunks.length > 1 || need.length < srcs.length) ? ctxWhole : ''; // 韓国語の残りの直しは今まで通り
     const par = Math.max(1, +c.parallel || 1);
 
     copyCtx = { roots, els, tr, srcs, href: pageId() };
@@ -3574,7 +3597,7 @@ ${body}</main></body></html>`;
       if (lastErr && !need.some(i => tr[i] != null)) throw lastErr;
 
       // 韓国語が残った段落・抜けた段落だけ自動で訳し直す
-      const fx = await fixLeftovers(c, els, srcs, tr, whole, joinIdx(chunks[0]), blockedSet);
+      const fx = await fixLeftovers(c, els, srcs, tr, fixWhole, joinIdx(chunks[0]), blockedSet);
       const left = fx.left;
       if (fx.err) lastErr = fx.err;
       GM_setValue(key, tr);
