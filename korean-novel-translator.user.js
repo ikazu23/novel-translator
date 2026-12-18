@@ -3,7 +3,7 @@
 // @name:ja      イカ墨翻訳
 // @namespace    ikasumi-novel-tl
 // @author       イカ墨
-// @version      10.6.34
+// @version      10.6.45
 // @description  韓国語・中国語・英語の小説を、ページを開いたまま自然な日本語に翻訳。漫画・ウェブトゥーンの吹き出しも翻訳（WTモード）
 // @match        *://*.ridibooks.com/*
 // @match        *://page.kakao.com/*
@@ -122,7 +122,7 @@ const KZ_ALERT = (m) => window.alert(m), KZ_CONFIRM = (m) => window.confirm(m);
     'ボタンのタップ＝このサイトで翻訳ON/OFF、ドラッグ＝移動。設定は⚙ボタン。訳をタップすると原文が見える。': 'Tap the button = translation ON/OFF, drag = move. Settings: ⚙ button. Tap a translation to see the original.',
     '保存した訳を全部消す': 'Delete all saved translations',
     // メニュー
-    '設定を開く': 'Open settings', 'この話を翻訳し直す（上書き表示）': 'Retranslate this chapter', '訳したページをHTMLで保存': 'Save translated page as HTML', 'ボタンの位置をリセット': 'Reset button position',
+    '設定を開く': 'Open settings', 'おかしい段落だけ訳し直す（安い）': 'Retranslate only broken paragraphs (cheap)', 'この話を翻訳し直す（上書き表示）': 'Retranslate this chapter', '訳したページをHTMLで保存': 'Save translated page as HTML', 'ボタンの位置をリセット': 'Reset button position',
     '下まで読み込んでから翻訳（本文が途中までしか訳されないとき）': 'Load to the end, then translate (if only part is translated)', '本文エリアを手動で選ぶ': 'Pick the text area manually',
     'このサイトでボタンを常に表示（切り替え）': 'Always show the button on this site (toggle)', 'このサイトではボタンを出さない（切り替え）': 'Hide the button on this site (toggle)',
     '診断（ボタンが出ないとき）': 'Diagnose (if the button does not appear)', '本文エリア設定をリセット': 'Reset text area setting',
@@ -293,6 +293,7 @@ const KZ_ALERT = (m) => window.alert(m), KZ_CONFIRM = (m) => window.confirm(m);
     "ボタンのタップ＝このサイトで翻訳ON/OFF、ドラッグ＝移動。設定は⚙ボタン。訳をタップすると原文が見える。": "点按按钮＝本网站翻译开/关，拖动＝移动。设置：⚙按钮。点按译文可查看原文。",
     "保存した訳を全部消す": "删除全部已保存的译文",
     "設定を開く": "打开设置",
+    "おかしい段落だけ訳し直す（安い）": "只重译有问题的段落（省钱）",
     "この話を翻訳し直す（上書き表示）": "重新翻译本章",
     "訳したページをHTMLで保存": "将译文页面保存为HTML",
     "ボタンの位置をリセット": "重置按钮位置",
@@ -1589,6 +1590,27 @@ ${curLang() === 'ko' ? '- 敬語かタメ口かは、人物の設定やメモで
     return v && v.ep !== pageId() ? v.text : '';
   }
 
+  // 自動のメモ更新で、もう書いてある一人称（3つめの欄）は変えさせない（手で「저=私」に直したのが「僕」に戻らないように）。
+  // 一人称を変えたいときは、メモを手で書き換える
+  function keepPronouns(old, next) {
+    const pron = new Map();
+    for (const line of String(old || '').split('\n')) {
+      const f = line.split('｜');
+      if (f.length < 3 || f[1].trim() === '用語') continue;
+      const key = f[0].split(/[=＝]/)[0].trim();
+      const p = f[2].trim();
+      if (key && p && !/^[?？]$/.test(p)) pron.set(key, f[2]);
+    }
+    if (!pron.size) return next;
+    return String(next || '').split('\n').map(line => {
+      const f = line.split('｜');
+      if (f.length < 3 || f[1].trim() === '用語') return line;
+      const key = f[0].split(/[=＝]/)[0].trim();
+      if (!pron.has(key) || f[2].trim() === pron.get(key).trim()) return line;
+      f[2] = pron.get(key);
+      return f.join('｜');
+    }).join('\n');
+  }
   // 訳し終わったあとに裏で更新する（読むのは待たせない）
   async function updateSheet(c0, src, trText) {
     let c = c0;
@@ -1609,15 +1631,17 @@ ${curLang() === 'ko' ? '- 敬語かタメ口かは、人物の設定やメモで
       + `Only characters and recurring proper nouns, up to 50 lines. Keep existing entries unless they conflict. Output only the notes.` : `【現在のメモ】\n${old || '（なし）'}\n\n【今回の話の原文】\n${src.slice(0, 30000)}\n\n【今回の訳文】\n${trText.slice(0, 30000)}\n\n`
       + `今回の訳文で実際に使われた訳し方に合わせて、メモを更新した全文を出力してください。\n`
       + `人物は1行に「原語=訳語｜性別｜一人称｜話し方・呼び方・関係」、用語は「原語=訳語｜用語｜短い説明」。\n`
-      + (curLang() === 'ko' ? `一人称は原文の言葉ごとに書く（例：나=俺／저=僕）。原文で나と저（우리と저희）を使い分ける人物は両方書き、片方しか使わない人物はその1つだけ書く。\n` : '')
+      + `「地の文=」で始まる行があれば、そのままいちばん上に残す（書き換えない・消さない）。\n`
+      + `すでにメモにある人物の一人称（3つめの欄）は、書き換えない。\n`
+      + (curLang() === 'ko' ? `一人称は原文の言葉ごとに書く（例：나=俺／저=僕）。1つの言葉には訳を1つだけ書く（「나=俺、僕」のように2つ並べない。いちばんよく使う方を1つ選ぶ）。原文で나と저（우리と저희）を使い分ける人物は両方書き、片方しか使わない人物はその1つだけ書く。\n` : '')
       + `話し方は「タメ口」「敬語」と決めつけず、相手ごとに書く（例：ユハンには敬語、弟にはタメ口）。誰に対しても同じときだけ1語でよい。\n`
-      + `1人1行・120字くらいまで。話し方は相手（またはグループ）ごとに「敬語／丁寧語／タメ口」と呼び方（二人称・呼び名）だけを書き、語尾の例（〜ですね、〜だろ など）は並べない。肩書き・異名は1〜2個まで。長すぎる既存の項目は、訳名・一人称・呼び方を変えずに短くまとめ直す。\n`
+      + `1人1行・120字くらいまで。話し方は相手（またはグループ）ごとに「敬語／丁寧語／タメ口」とその種類（落ち着いた・親しげな・乱暴な など）、呼び方（二人称・呼び名）を書く。その人らしい語尾は1〜2個だけ書き（例：〜ないのか？、〜でしょ）、たくさん並べない。使わない言い方がはっきりしていれば書く（例：荒い言葉（〜ねえ）は使わない）。肩書き・異名は1〜2個まで。長すぎる既存の項目は、訳名・一人称・呼び方を変えずに短くまとめ直す。\n`
       + `登場人物と繰り返し出る固有名詞だけ、最大50行・全体で5000字以内。既存の項目は矛盾がない限り変えない（短くまとめ直すのはよい）。メモ本文のみ出力。`;
     try {
       const sm = c.sheetModel.trim() || SHEET_MODELS[c.provider];
       const models = sm ? [sm, ...modelList(c)] : modelList(c); // 安いモデルが使えなければ翻訳用のモデルで
       const res = await withRetry(m => llm(c, OUT_ZH ? `你是一名编辑，负责维护将${LZ().novel}翻译成中文所用的人物和术语笔记。` : OUT_EN ? `You are an editor who maintains character and term notes for translating ${LE().novel} into English.` : `あなたは${L().novel}を日本語に訳すための人物・用語メモを管理する編集者です。`, user, m), models, () => {});
-      const sheet = cutLines(res.replace(/^```\w*\n?|```$/g, '').trim(), 6000);
+      const sheet = cutLines(keepPronouns(old, res.replace(/^```\w*\n?|```$/g, '').trim()), 6000);
       if (sheet) GM_setValue(k, sheet);
     } catch { /* メモの更新に失敗しても翻訳には影響しない */ }
   }
@@ -1630,7 +1654,10 @@ ${curLang() === 'ko' ? '- 敬語かタメ口かは、人物の設定やメモで
     if (sn) user += `【訳し方（必ず従う）】\n${sn}\n\n`;
     if (c.glossary.trim()) user += `【用語集（原語=訳語）】\n${c.glossary.trim()}\n\n`;
     const sheet = getSheet();
-    if (sheet) user += `【この作品の人物・用語メモ（訳語・一人称・呼び方はこれに合わせる。${curLang() === 'ko' ? '一人称が「나=俺／저=僕」（「、」区切りでも同じ）のように原文の言葉ごとに書いてある人物は、その人物の台詞でも、その人物が語り手の地の文でも、原文が나（우리）なら前、저（저희）なら後ろを使う。' : ''}ただし敬語かタメ口かは、メモではなく毎回原文の言い方に合わせる。例：韓国語の습니다体は丁寧語。요で終わる해요体も丁寧語なので、柔らかめの「です・ます」（〜ですよ、〜ますね）にして「〜だよ」「〜じゃん」にはしない。반말はタメ口）】\n${sheet}\n\n`;
+    const ni = narrInfo();
+    if (ni.strict) user += `【地の文の一人称（最優先・必ず守る）】\n台詞（「」“”などの中や、—で始まる行）の外の地の文では、「나・내」は必ず「${ni.pron}」と訳す（複数の「우리」は「${ni.pron}たち」）。前の訳文や、語り手がほかの人物の体にいることに引っぱられない。台詞の中の一人称は、話している人物のメモに合わせる。\n\n`;
+    else if (ni.line) user += `【地の文の一人称（最優先・必ず守る）】\n台詞（「」“”などの中や、—で始まる行）の外の地の文の「나・내」は、次に合わせて訳す：${ni.line}\n前の訳文や、語り手がほかの人物の体にいることに引っぱられない。台詞の中の一人称は、話している人物のメモに合わせる。\n\n`;
+    if (sheet) user += `【この作品の人物・用語メモ（訳語・一人称・呼び方はこれに合わせる。${curLang() === 'ko' ? '一人称が「나=俺／저=僕」（「、」区切りでも同じ）のように原文の言葉ごとに書いてある人物は、その人物の台詞でも、その人物が語り手の地の文でも、原文が나（우리）なら나の訳、저（저희）なら저の訳を使う。1つの言葉に訳が2つ以上書いてあるとき（「나=俺、僕」など）は、最初の1つだけを使う。' : ''}ただし敬語かタメ口かは、メモではなく毎回原文の言い方に合わせる。例：韓国語の습니다体は丁寧語。요で終わる해요体も丁寧語なので、柔らかめの「です・ます」（〜ですよ、〜ますね）にして「〜だよ」「〜じゃん」にはしない。반말はタメ口）】\n${sheet}\n\n`;
     const tail = prevTail();
     if (tail) user += `【この作品の前に読んだ話の最後の訳文（話の続きとして、文体・呼称・一人称をそろえる。ただし一人称は、人物・用語メモに書いてあればメモを優先し、ここと違っていてもメモに合わせる。ここは訳さない）】\n${tail}\n\n`;
     if (whole) user += `【${wholeLabel || 'この話の原文全体'}（文脈把握用。ここは訳さない）】\n${whole}\n\n`;
@@ -1638,6 +1665,8 @@ ${curLang() === 'ko' ? '- 敬語かタメ口かは、人物の設定やメモで
     if (ref) msg += `【${refLabel}（文体・呼称・一人称を合わせる。一人称は人物・用語メモがあればメモを優先）】\n${ref.slice(-1500)}\n\n`;
     // 口調の念押し（訳す文のすぐ前に置くと守られやすい。ctx側に入れないのはキャッシュを壊さないため）
     if (!OUT_X && curLang() === 'ko') msg += '【口調の確認】セリフの敬語・タメ口は、メモではなく原文の文末で決める。요・죠・습니다で終わるセリフは「です・ます」（요は柔らかめ：〜ですよ、〜ますね）。반말（-아/-어・-야・-지・-냐・-자）はタメ口。\n\n';
+    if (!OUT_X && curLang() === 'ko' && sheet && /\[\[\d+\]\]/.test(body))
+      msg += '【語り手】訳文の前の最初の1行に「[[語り手]] 名前」と書く（この部分の地の文の「나」が誰か。人物・用語メモの訳語の名前で。わからなければ「?」）。改行して、次の行から [[番号]] を付けて訳す。地の文の「나」は、その語り手のメモの一人称（「나=…」）で訳す。\n\n';
     msg += `【今回訳す部分】\n${body}`;
     return { ctx: user, msg, ref: ref ? String(ref).slice(-1500) : '' };
   }
@@ -2245,8 +2274,44 @@ ${bodyHtml}
   const stripGloss = t => t.replace(KO_GLOSS, (m, kor, ja) => (ko(kor) ? ja.trim() : m));
   const cleanBlock = text => text.split(/\n\s*\n/).map(p => clean(p)).join('\n\n');
 
+  // 語り手：訳の最初の1行「[[語り手]] 名前」を読んで覚え（このページの間だけ）、訳からは消す
+  let narrNow = { name: '', href: '' };
+  function takeNarrator(text) {
+    text = String(text || '');
+    const m = text.match(/\[\[語り手\]\]\s*([^\n\[]*)/);
+    if (m) {
+      const name = m[1].replace(/[「」『』"“”]/g, '').trim();
+      if (name && !/^[?？]+$/.test(name)) narrNow = { name, href: location.href };
+    }
+    // 名前だけ消す（同じ行に続けて書かれた「[[1]] 訳…」は消さない）
+    return text.replace(/\[\[語り手\]\][^\n\[]*\n?/g, '');
+  }
+  // 語り手の、作品メモに書いてある「나」の一人称（「나=俺／저=私」→ 俺、「俺」だけ → 俺。はっきりしないときは空）
+  function narratorPron() {
+    if (!narrNow.name || narrNow.href !== location.href) return '';
+    const nm = narrNow.name;
+    for (const line of String(getSheet() || '').split('\n')) {
+      const f = line.split(/[｜|]/);
+      if (f.length < 3) continue;
+      const eq = f[0].split(/[=＝]/);
+      const orig = (eq[0] || '').trim(), tr = (eq[1] || '').trim();
+      if (!orig || !tr) continue;
+      const hit = orig === nm || tr === nm || (tr.length >= 2 && (nm.includes(tr) || tr.includes(nm)));
+      if (!hit) continue;
+      const fp = f[2].trim();
+      const na = fp.match(/나\s*[=＝]\s*([^／/、,\s（(）)]+)/);
+      if (na) return na[1];
+      const bare = fp.replace(/[（(][^）)]*[）)]/g, '').trim();
+      return /^[^、,／/\s]+$/.test(bare) ? bare : '';
+    }
+    return '';
+  }
+
   function parseNum(text) {
     const m = new Map();
+    // 全角で書かれた番号（［［１］］）も読む
+    text = String(text || '').replace(/［［\s*([0-9０-９]+)\s*］］/g, (_, d) => `[[${d.replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))}]]`);
+    text = takeNarrator(text);
     for (const x of text.matchAll(/\[\[(\d+)\]\]\s*([\s\S]*?)(?=\s*\[\[\d+\]\]|\s*$)/g)) m.set(+x[1], x[2].trim());
     return m;
   }
@@ -2539,13 +2604,48 @@ ${bodyHtml}
     const words = String(stripTags(String(src))).trim().split(/\s+/).length; // 「ㅋㅋㅋㅋ」のような繰り返しは、短く訳しても正しいので見ない
     return b > a * 4 + 20 || (h >= 15 && words >= 4 && b < h * 0.3);
   };
+  // 地の文の一人称（作品メモに「地の文=俺」の行があるときだけ。「나=俺｜用語｜…」の行でもよい）
+  // 「地の文=俺（ユ・サンア視点の回は私）」のように例外が書いてあるときは、その文をそのまま最優先で伝えるだけにして、自動の訳し直しはしない
+  let narrMemo = { at: 0, v: null };
+  function narrInfo() {
+    if (OUT_X || curLang() !== 'ko') return { pron: '', line: '', strict: false };
+    const now = Date.now();
+    if (narrMemo.v && now - narrMemo.at < 2000) return narrMemo.v;
+    let v = { pron: '', line: '', strict: false };
+    try {
+      const sh = String(getSheet() || '');
+      let m = sh.match(/^\s*地の文\s*[=＝]\s*(.+)$/m);
+      if (m) {
+        const rest = m[1].trim();
+        const p = rest.match(/^[^｜|\s（(、,／/]+/);
+        v = { pron: p ? p[0] : '', line: rest, strict: !!p && p[0] === rest };
+      } else if ((m = sh.match(/^\s*나\s*[=＝]\s*([^｜|\s／/（(、,]+)\s*[｜|]\s*用語/m))) {
+        v = { pron: m[1].trim(), line: m[1].trim(), strict: true };
+      }
+    } catch { }
+    narrMemo = { at: now, v };
+    return v;
+  }
+  // 確かめるときの地の文の一人称：「地の文=俺」があればそれ。例外つきの書き方なら確かめない。なければ、Geminiが書いた語り手のメモの一人称
+  const narrPron = () => { const i = narrInfo(); if (i.strict) return i.pron; if (i.line) return ''; return narratorPron(); };
+  const NARR_SRC = /(^|[^가-힣])(나는|나도|나를|나의|나만|나와|나에게|나한테|내가|내게|내\s)/;
+  const QUOTE_START = /^\s*[“"「『‘'—–]/;
+  // 地の文で原文が「나는／내가…」なのに、訳が「私」で決めた一人称がない
+  const pronounOff = (t, src) => {
+    const n = narrPron();
+    if (!n || n === '私' || t == null || !src) return false;
+    const so = stripTags(String(src));
+    if (QUOTE_START.test(so) || !NARR_SRC.test(so)) return false;
+    const x = stripTags(String(t));
+    return /私(?![的立服用生物])/.test(x) && !x.includes(n);
+  };
   // 日本語にくっついた韓国語が1文字だけ漏れた（「だろうか있」）。韓国語→日本語のときだけ。原文の文字化けを写したものは見ない
   const JA_KO = /[\u3040-\u30FF\u4E00-\u9FFF][\uAC00-\uD7A3]|[\uAC00-\uD7A3][\u3040-\u30FF\u4E00-\u9FFF]/;
   const strayKo = (t, src) => t != null && !OUT_X && curLang() === 'ko' && JA_KO.test(stripTags(String(src ? dropGlitch(t, src) : t)));
   // 前の訳より今度の訳のほうがよいか（韓国語が少ない、または同じでずれ・1文字の漏れが直った）
-  const betterTr = (t, old, src) => old == null || leftIn(t, src) < leftIn(old, src) || (leftIn(t, src) <= leftIn(old, src) && ((oddLen(old, src) && !oddLen(t, src)) || (strayKo(old, src) && !strayKo(t, src) && !oddLen(t, src))));
+  const betterTr = (t, old, src) => old == null || leftIn(t, src) < leftIn(old, src) || (leftIn(t, src) <= leftIn(old, src) && ((oddLen(old, src) && !oddLen(t, src)) || (strayKo(old, src) && !strayKo(t, src) && !oddLen(t, src)) || (pronounOff(old, src) && !pronounOff(t, src) && !oddLen(t, src))));
   // 韓国語が残っている（または訳が抜けた・ずれた・1文字漏れた）段落か
-  const needsFix = (t, src) => t == null || leftIn(t, src) > 0 || oddLen(t, src) || strayKo(t, src);
+  const needsFix = (t, src) => t == null || leftIn(t, src) > 0 || oddLen(t, src) || strayKo(t, src) || pronounOff(t, src);
 
   // 韓国語が残った段落だけ、小さく分けて最大2回まで訳し直す
   async function fixLeftovers(c, els, srcs, tr, whole, ref, skip) {
@@ -3522,16 +3622,19 @@ ${body}</main></body></html>`;
     setTimeout(() => URL.revokeObjectURL(url), 30000);
   }
 
+  // 「おかしい段落だけ訳し直す」：保存済みの訳の、韓国語が残った・ずれた段落だけを直す（1話に1回の自動の直しを使ったあとでも）
+  let fixBadOnce = false;
   async function translateInPlace(force) {
-    if (busy) return;
+    if (busy) { fixBadOnce = false; return; }
     if (OUT_X && curLang() === OUT_LANG) return ui.toast(OUT_ZH ? '此页面已经是中文' : 'This page is already in English');
     // カカオの演出ビューアのように、表示中の数文だけが文字になっている作りなら「表示中の文だけ訳す」
     // カカオページは、グループの大小に関係なくいつも「表示中の文を文字だけ差し替え」で訳す
     // （要素を作り替えるとビューアが壊れるため。訳した文は全グループ分まとめて記録・保存される）
     if (/page\.kakao/.test(location.host)) return translateShown(force);
     const live = [...applied.keys()].some(e => e.isConnected);
-    if (inPlaceOn && live && !force) return restore();
-    if (inPlaceOn && (!live || force)) restore();
+    if (inPlaceOn && live && !force && !fixBadOnce) return restore();
+    if (inPlaceOn && (!live || force || fixBadOnce)) restore();
+    const fixNow = fixBadOnce; fixBadOnce = false;
 
     if (postypeShowsJa()) return ui.toast('Postypeの自動翻訳（日本語）が表示されています。ページの「原文を見る」で韓国語に切り替えてから「訳」を押してください', 8000);
     const roots = findBodies();
@@ -3558,7 +3661,10 @@ ${body}</main></body></html>`;
       const c0 = cfg();
       const bad = cached.filter((t, i) => needsFix(t, srcs[i])).length;
       // 自動修正は1話につき1回だけ（わざと韓国語の演出などで毎回料金がかかるのを防ぐ）
-      if (!bad || !c0.key || GM_getValue(key + ':fx')) return ui.toast(bad ? `保存済みの${provName()}版の訳を表示中（${bad}段落は${L().name}のまま。「再翻訳」で訳し直せます）` : `保存済みの${provName()}版の訳を表示中`, bad ? 4000 : 2500);
+      // 自動の直しを使ったあと：お知らせのボタンで、その段落だけ直せる（イカ墨ノベルの中など、メニューが出せない画面でも）
+      if (bad && c0.key && GM_getValue(key + ':fx') && !fixNow)
+        return ui.toastAct(`保存済みの${provName()}版の訳を表示中（${bad}段落は${L().name}のまま）`, 'その段落だけ直す', () => { fixBadOnce = true; translateInPlace(false); });
+      if (!bad || !c0.key || (GM_getValue(key + ':fx') && !fixNow)) return ui.toast(bad ? `保存済みの${provName()}版の訳を表示中（${bad}段落は${L().name}のまま。メニューの「おかしい段落だけ訳し直す」で、その段落だけ直せます）` : fixNow ? '直す段落はありませんでした' : `保存済みの${provName()}版の訳を表示中`, bad ? 5000 : 2500);
       GM_setValue(key + ':fx', 1);
       // 保存済みの訳に韓国語が残っていたら、その段落だけ自動で直す
       setBusy(true);
@@ -3567,7 +3673,8 @@ ${body}</main></body></html>`;
         copyCtx.tr = tr0;
         const fx = await fixLeftovers(c0, els, srcs, tr0, src.length <= 30000 ? src : '', tr0.slice(0, 10).filter(Boolean).map(stripTags).join('\n\n'), new Set());
         GM_setValue(key, tr0);
-        ui.toast(fx.left ? `保存済みの訳を表示中（${fx.left}段落は${L().name}のまま${fx.err ? '／エラー: ' + fx.err.message : ''}）` : `保存済みの訳の${L().name}部分を直しました`, 5000);
+        if (fx.left) ui.toastAct(`保存済みの訳を表示中（${fx.left}段落は${L().name}のまま${fx.err ? '／エラー: ' + fx.err.message : ''}）`, 'その段落だけ直す', () => { fixBadOnce = true; translateInPlace(false); });
+        else ui.toast(`保存済みの訳の${L().name}部分を直しました`, 5000);
       } catch (e) {
         ui.toast('エラー: ' + e.message);
       } finally {
@@ -3659,9 +3766,10 @@ ${body}</main></body></html>`;
       updateSheet(c, src, tr.filter(t => t != null).map(stripTags).join('\n\n'));
       const msgs = [];
       if (blockedSet.size) msgs.push(`${blockedSet.size}段落はブロックされ原文のまま`);
-      if (left) msgs.push(`${left}段落は${L().name}のまま。「再翻訳」を試してください`);
+      if (left) msgs.push(`${left}段落は${L().name}のまま`);
       if (left && lastErr) msgs.push('エラー: ' + lastErr.message);
-      ui.toast(msgs.length ? `完了（${msgs.join('／')}）` : `完了（${els.length}段落）`, msgs.length ? 6000 : 3000);
+      if (left) ui.toastAct(`完了（${msgs.join('／')}）`, 'その段落だけ直す', () => { fixBadOnce = true; translateInPlace(false); });
+      else ui.toast(msgs.length ? `完了（${msgs.join('／')}）` : `完了（${els.length}段落）`, msgs.length ? 6000 : 3000);
     } catch (e) {
       ui.toast('エラー: ' + e.message);
     } finally {
@@ -4023,6 +4131,8 @@ ${body}</main></body></html>`;
         border-radius: 14px; background: rgba(24,28,40,.9); color: #fff; font: 500 13.5px/1.55 system-ui, sans-serif;
         box-shadow: 0 8px 24px rgba(0,0,0,.22); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
         animation: kz-pop .22s ease-out; pointer-events: none; }
+      .toast .tact { pointer-events: auto; display: inline-block; margin-left: 10px; padding: 4px 12px; border: 0; border-radius: 999px;
+        background: #11b8b8; color: #fff; font: 600 13px/1.4 system-ui, sans-serif; cursor: pointer; vertical-align: middle; }
       @keyframes kz-pop { from { opacity: 0; transform: translate(-50%, -8px); } to { opacity: 1; transform: translate(-50%, 0); } }
       iframe.panel { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; padding: 0; margin: 0;
         z-index: 2147483647; background: transparent; display: block; }
@@ -4495,6 +4605,16 @@ ${body}</main></body></html>`;
         if (!hideMs && /エラー|失敗|見つかりません|読み込めません|できません|Error|failed|not found|Cannot|错误|失败|找不到|无法/i.test(m)) hideMs = 8000;
         if (hideMs) toastTimer = setTimeout(() => { toastEl.hidden = true; }, hideMs);
       },
+      // ボタン付きのお知らせ（ボタンだけ押せる。ほかはいつも通り下に届く）
+      toastAct: (m, label, fn, hideMs) => {
+        ui.toast(m, hideMs || 10000);
+        const b = document.createElement('button');
+        b.className = 'tact'; b.type = 'button'; b.textContent = trUI(label);
+        b.addEventListener('click', e => { e.stopPropagation(); clearTimeout(toastTimer); toastEl.hidden = true; try { fn(); } catch (er) { console.warn(er); } });
+        toastEl.appendChild(b);
+      },
+      // ボタン付きのお知らせが出ているか（裏のお知らせで消さないため）
+      actShown: () => !toastEl.hidden && !!toastEl.querySelector('.tact'),
       fabText: () => fab.dataset.l || fab.textContent,
       uiScale: () => uiScale,
       // 表示だけ変える（挿絵の状態などは変えない）：今の画面で押すと何が起きるか
@@ -4587,6 +4707,7 @@ ${body}</main></body></html>`;
 
   // ---------- メニュー ----------
   GM_registerMenuCommand('設定を開く', () => { ui.open(); ui.settings(true); });
+  GM_registerMenuCommand('おかしい段落だけ訳し直す（安い）', () => { fixBadOnce = true; translateInPlace(false); });
   GM_registerMenuCommand('この話を翻訳し直す（上書き表示）', () => translateInPlace(true));
   GM_registerMenuCommand('対訳表示（原文を下に並べる）の切り替え', () => {
     const c = GM_getValue('cfg', {}); c.bili = !c.bili; GM_setValue('cfg', c); syncBili();
@@ -4849,8 +4970,8 @@ ${body}</main></body></html>`;
         } catch (e) { /* 軽くできなくても、送るのはいつも通り */ }
       }
       if (force) GM_deleteValue('forceSend'); // 送り直しは1回だけ
-      if (eps.length) { post({ type: 'send', eps }); try { ui.toast(`イカ墨翻訳：${eps.length}話を送りました`, 3000); } catch (e) { /* 表示できない */ } }
-      else if (!best.size && !sendAll.told) { sendAll.told = true; try { ui.toast('イカ墨翻訳：この端末で訳した話の控えがまだありません（訳した話を開いて「訳」を押すと控えられます）', 5000); } catch (e) { /* 表示できない */ } }
+      if (eps.length) { post({ type: 'send', eps }); try { if (!ui.actShown()) ui.toast(`イカ墨翻訳：${eps.length}話を送りました`, 3000); } catch (e) { /* 表示できない */ } }
+      else if (!best.size && !sendAll.told) { sendAll.told = true; try { if (!ui.actShown()) ui.toast('イカ墨翻訳：この端末で訳した話の控えがまだありません（訳した話を開いて「訳」を押すと控えられます）', 5000); } catch (e) { /* 表示できない */ } }
     };
     // ---------- 原文の下に入れる訳（イカ墨原文から入れた原文の本へ） ----------
     // イカ墨ノベル（新しい版）は hello に trWant: { pages: [原文を持っている話のページ（サイト＋パス）] } を付けてくる。
@@ -5578,8 +5699,8 @@ ${w.story || '（なし）'}
 === メモ ===
 今回の訳で実際に使われた訳し方に合わせて更新したメモの全文。
 人物は1行に「原語=訳語｜性別｜一人称｜話し方・呼び方・関係」、用語は「原語=訳語｜用語｜短い説明」。
-原文が韓国語なら、一人称は原文の言葉ごとに書く（例：나=俺／저=僕）。原文で나と저（우리と저희）を使い分ける人物は両方書き、片方しか使わない人物はその1つだけ書く。
-1人1行・120字くらいまで。話し方は相手（またはグループ）ごとに「敬語／丁寧語／タメ口」と呼び方（二人称・呼び名）だけを書き、語尾の例（〜ですね、〜だろ など）は並べない。肩書き・異名は1〜2個まで。長すぎる既存の項目は、訳名・一人称・呼び方を変えずに短くまとめ直す。
+原文が韓国語なら、一人称は原文の言葉ごとに書く（例：나=俺／저=僕）。1つの言葉には訳を1つだけ書く（「나=俺、僕」のように2つ並べない。いちばんよく使う方を1つ選ぶ）。原文で나と저（우리と저희）を使い分ける人物は両方書き、片方しか使わない人物はその1つだけ書く。
+1人1行・120字くらいまで。話し方は相手（またはグループ）ごとに「敬語／丁寧語／タメ口」とその種類（落ち着いた・親しげな・乱暴な など）、呼び方（二人称・呼び名）を書く。その人らしい語尾は1〜2個だけ書き（例：〜ないのか？、〜でしょ）、たくさん並べない。使わない言い方がはっきりしていれば書く（例：荒い言葉（〜ねえ）は使わない）。肩書き・異名は1〜2個まで。長すぎる既存の項目は、訳名・一人称・呼び方を変えずに短くまとめ直す。
 登場人物と繰り返し出る固有名詞だけ、最大50行・全体で5000字以内。分からない欄は「?」。既存の項目は矛盾がない限り変えない（短くまとめ直すのはよい）。
 === あらすじ ===
 これまでのあらすじに今回の内容を足して、${S.target}で400字以内にまとめ直したもの。直近の出来事と、今どういう状況・関係で話が終わっているかを必ず含める。`;
@@ -6190,7 +6311,9 @@ ${namesRule}- 原文がすでに${t}なら tr は原文のまま。
     return out;
   }
   // 画面（いちばん外のページ）から見た位置。iframeの中の画像は、iframeの位置を足す
+  const cvOf = new WeakMap(); // canvas の写しの画像 → もとの canvas
   function rectOf(el) {
+    const pc = cvOf.get(el); if (pc && pc.isConnected) el = pc; // canvas の写しの画像は、もとの canvas の位置を使う
     const r = el.getBoundingClientRect();
     let dx = 0, dy = 0, clip = null;
     try {
@@ -8056,6 +8179,112 @@ line-break:strict;overflow-wrap:anywhere;word-break:auto-phrase;white-space:pre-
       if (isOn() && eligible(img)) { io.unobserve(img); io.observe(img); }
     });
   }
+  // ---------- canvas に描かれた漫画（カカオページなど）----------
+  // canvas の絵を写した見えない画像（写し）を canvas の上に置き、ふつうの画像と同じように訳す。
+  // 訳の位置はもとの canvas に合わせる（rectOf）。canvas の絵が描き変わったら写しも作り直す。保存の名前は絵の中身から作るので、次に開いたときも保存済みの訳が出る
+  const cvProxy = new Map(); // canvas → { img, fp, url, chg }
+  let cvLayer = null;
+  function cvLayerEl() {
+    if (!cvLayer || !cvLayer.isConnected) {
+      cvLayer = document.createElement('div');
+      cvLayer.className = 'ezc-cvl';
+      cvLayer.style.cssText = 'position:absolute!important;left:0!important;top:0!important;width:0!important;height:0!important;overflow:visible!important;pointer-events:none!important;z-index:-1!important;';
+      (document.body || document.documentElement).appendChild(cvLayer);
+    }
+    return cvLayer;
+  }
+  const cvt = document.createElement('canvas'); cvt.width = cvt.height = 16;
+  const cvg = cvt.getContext('2d', { willReadFrequently: true });
+  // 絵の指紋（小さく縮めた色）。読めない（保護）ときは null、何も描かれていないときは ''
+  function cvFinger(c) {
+    try {
+      if (!c.width || !c.height) return '';
+      cvg.clearRect(0, 0, 16, 16);
+      cvg.drawImage(c, 0, 0, c.width, c.height, 0, 0, 16, 16);
+      const d = cvg.getImageData(0, 0, 16, 16).data;
+      let mn = 255, mx = 0, h = 0x811c9dc5;
+      for (let i = 0; i < d.length; i += 4) {
+        const v = (d[i] + d[i + 1] + d[i + 2]) / 3;
+        if (d[i + 3] > 0) { mn = Math.min(mn, v); mx = Math.max(mx, v); }
+        h = Math.imul(h ^ (((d[i] >> 4) << 8) | ((d[i + 1] >> 4) << 4) | (d[i + 2] >> 4) | ((d[i + 3] >> 6) << 12)), 0x01000193) >>> 0;
+      }
+      if (mx - mn < 6) return ''; // 一色・透明：まだ描かれていない
+      return c.width + 'x' + c.height + ':' + h.toString(36);
+    } catch (e) { return null; }
+  }
+  function cvPlace(c, p) {
+    const r = rectOf(c), lr = cvLayerEl().getBoundingClientRect(), st = p.img.style;
+    const L = (r.left - lr.left) + 'px', T = (r.top - lr.top) + 'px', W = r.width + 'px', H = r.height + 'px';
+    if (st.left !== L) st.left = L;
+    if (st.top !== T) st.top = T;
+    if (st.width !== W) st.width = W;
+    if (st.height !== H) st.height = H;
+  }
+  function cvDrop(c) {
+    const p = cvProxy.get(c); if (!p) return;
+    cvProxy.delete(c);
+    try { p.img.remove(); } catch (e) { /* もうない */ }
+    if (p.url) setTimeout(() => URL.revokeObjectURL(p.url), 3000);
+  }
+  function cvSnap(c, p, fp) {
+    p.fp = fp; p.busy = true;
+    try {
+      c.toBlob((b) => {
+        p.busy = false;
+        if (!b || !cvProxy.has(c) || cvFinger(c) !== fp) return; // 写している間に描き変わった：次の見回りで
+        const old = p.url;
+        p.url = URL.createObjectURL(b);
+        p.img.src = p.url;
+        if (old) setTimeout(() => URL.revokeObjectURL(old), 3000);
+      }, 'image/png');
+    } catch (e) { p.busy = false; p.bad = true; }
+  }
+  function cvRoots() { const out = [document]; try { for (const r of wtDeepRoots()) out.push(r); } catch (e) { /* なし */ } return out; }
+  function cvTick() {
+    if (!isOn() || illustMode() || document.hidden) {
+      if (cvProxy.size && !isOn()) [...cvProxy.keys()].forEach(cvDrop);
+      return;
+    }
+    const vh = innerHeight;
+    for (const c of [...cvProxy.keys()]) if (!c.isConnected) cvDrop(c);
+    let list = [];
+    for (const r of cvRoots()) { try { list.push(...r.querySelectorAll('canvas')); } catch (e) { /* 消えた場所 */ } }
+    for (const c of list) {
+      if (c.closest && c.closest('.ezc-ov, .ezc-layer')) continue;
+      const r = rectOf(c);
+      const near = r.width >= 150 && r.height >= 100 && r.bottom > -vh * 2 && r.top < vh * 3;
+      let p = cvProxy.get(c);
+      if (!near) { if (p) cvDrop(c); continue; }
+      if (c.width < S.minSize || c.height < S.minSize) continue;
+      if (p && (p.bad || p.busy)) { cvPlace(c, p); continue; }
+      const fp = cvFinger(c);
+      if (fp === null) { if (p) p.bad = true; continue; } // 保護されていて読めない
+      if (!fp) continue;
+      if (!p) {
+        const img = document.createElement('img');
+        img.className = 'ezc-cvimg'; img.alt = ''; img.decoding = 'async'; img.setAttribute('aria-hidden', 'true');
+        img.style.cssText = 'position:absolute;opacity:0;pointer-events:none;margin:0;padding:0;border:0;max-width:none;max-height:none;';
+        p = { img, fp: '', url: '', chg: '' };
+        cvProxy.set(c, p); cvOf.set(img, c);
+        cvLayerEl().appendChild(img);
+        cvPlace(c, p);
+        watch(img);
+        cvSnap(c, p, fp);
+        continue;
+      }
+      cvPlace(c, p);
+      if (fp !== p.fp) {
+        // 描き変わった：前の訳はすぐ隠し、絵が落ち着いてから（次の見回りでも同じなら）写し直す
+        const ov = overlays.get(p.img);
+        if (ov) ov.querySelectorAll('.ezc-b, .ezc-c, .ezc-dbgl').forEach((n) => n.remove());
+        if (p.chg === fp) { p.chg = ''; cvSnap(c, p, fp); } else p.chg = fp;
+      } else p.chg = '';
+    }
+  }
+  setInterval(cvTick, 700);
+  addEventListener('scroll', () => { if (cvProxy.size) cvProxy.forEach((p, c) => { if (c.isConnected) cvPlace(c, p); }); }, { passive: true, capture: true });
+  setTimeout(cvTick, 400);
+
   allImgs().forEach(watch);
   // シャドウDOM・iframeの中に増えた画像は下の監視では気づけないので、ときどき見に行く
   // 奥（iframe・シャドウDOM）が無いページでは、たまにだけ見る。画面が裏にあるときは見ない
@@ -8085,11 +8314,26 @@ line-break:strict;overflow-wrap:anywhere;word-break:auto-phrase;white-space:pre-
     const imgs = allImgs().filter(vis);
     const deep = imgs.filter((i) => i.ownerDocument !== document || i.getRootNode() !== document).length;
     const ok = imgs.filter((i) => eligible(i)).length;
-    const cvs = all('canvas').filter(vis).length;
+    const cvEls = all('canvas').filter(vis), cvs = cvEls.length;
+    // canvas の絵を読み出せるか（ページの canvas はさわらず、写しを作って確かめる）
+    const cvInfo = cvEls.slice(0, 4).map((c) => {
+      const sz = `${c.width}×${c.height}`;
+      try {
+        if (!c.width || !c.height) return sz + ' 空';
+        const t = document.createElement('canvas'); t.width = 24; t.height = 24;
+        const g = t.getContext('2d', { willReadFrequently: true });
+        g.drawImage(c, 0, 0, c.width, c.height, 0, 0, 24, 24);
+        const d = g.getImageData(0, 0, 24, 24).data;
+        let mn = 255, mx = 0, op = 0;
+        for (let i = 0; i < d.length; i += 4) { const v = d[i] + d[i + 1] + d[i + 2]; if (d[i + 3] > 0) op++; mn = Math.min(mn, v / 3); mx = Math.max(mx, v / 3); }
+        return sz + (!op ? ' 読める（透明）' : mx - mn < 8 ? ' 読める（一色）' : ' 読める（絵あり）');
+      } catch (e) { return sz + (e && e.name === 'SecurityError' ? ' 読めない（保護）' : ' 読めない（' + ((e && e.name) || 'エラー') + '）'); }
+    });
     const bgs = all('div,section,figure').filter((e) => vis(e) && /url\(/.test(getComputedStyle(e).backgroundImage)).length;
     let ng = 0; for (const f of all('iframe')) { try { if (!f.contentDocument) ng++; } catch (e) { ng++; } }
     toast(`確認：画像${imgs.length}枚（対象${ok}${deep ? '・奥' + deep : ''}）／canvas ${cvs}／背景画像 ${bgs}${ng ? '／読めないiframe ' + ng : ''}`);
-    setTimeout(() => toast(saveSummary()), 2800);
+    if (cvInfo.length) setTimeout(() => toast('canvas：' + cvInfo.join('／')), 2800);
+    setTimeout(() => toast(saveSummary()), cvInfo.length ? 6500 : 2800);
   }
 
   // 保存の状態：全部で何枚分あるか・この話で何枚保存されているか・今回保存した枚数・失敗
