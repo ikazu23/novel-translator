@@ -3,7 +3,7 @@
 // @name:ja      イカ墨翻訳
 // @namespace    ikasumi-novel-tl
 // @author       イカ墨
-// @version      10.7.1
+// @version      10.7.2
 // @description  韓国語・中国語・英語の小説を、ページを開いたまま自然な日本語に翻訳。漫画・ウェブトゥーンの吹き出しも翻訳（WTモード）
 // @match        *://*.ridibooks.com/*
 // @match        *://page.kakao.com/*
@@ -1750,12 +1750,15 @@ ${curLang() === 'ko' ? '- 敬語かタメ口かは、人物の設定やメモで
     try { raw = getWorkGloss() + '\n' + String(cfg().glossary || ''); } catch { return ''; }
     if (glossOffCache.key !== raw) {
       const seen = new Set();
-      glossOffCache = { key: raw, pairs: glossPairs(raw).filter(([k]) => { const n = k.replace(/\s+/g, ''); if (seen.has(n) || n.length < 3) return false; seen.add(n); return true; }) };
+      // 用語に空白がある所だけ、原文の空白のあるなしを問わない（「혹부리 왕」は「혹부리왕」にも当たる）。
+      // 空白を全部消して比べると「이 설화의」が「이설화」（人名）に当たってしまうので、用語に無い空白は飛ばさない
+      const esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      glossOffCache = { key: raw, pairs: glossPairs(raw).filter(([k]) => { const n = k.replace(/\s+/g, ''); if (seen.has(n) || n.length < 3) return false; seen.add(n); return true; })
+        .map(([k, v]) => [new RegExp(k.trim().split(/\s+/).map(esc).join('\\s*')), v, k]) };
     }
-    // 原文は空白を除いて比べる（「혹부리 왕」と「혹부리왕」のような分かち書きの揺れを同じ語として見る）
-    const s = String(src).replace(/<[^>]+>/g, '').replace(/\s+/g, ''), tt = String(t).replace(/<[^>]+>/g, '');
-    for (const [k, v] of glossOffCache.pairs) {
-      if (!s.includes(k.replace(/\s+/g, ''))) continue;
+    const s = String(src).replace(/<[^>]+>/g, ''), tt = String(t).replace(/<[^>]+>/g, '');
+    for (const [re, v, k] of glossOffCache.pairs) {
+      if (!re.test(s)) continue;
       const last = v.split(/[・･]/).pop();
       if (tt.includes(v) || (last.length >= 2 && last !== v && tt.includes(last))) continue;
       return k;
