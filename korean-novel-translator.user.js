@@ -3,7 +3,7 @@
 // @name:ja      イカ墨翻訳
 // @namespace    ikasumi-novel-tl
 // @author       イカ墨
-// @version      10.7.0
+// @version      10.7.1
 // @description  韓国語・中国語・英語の小説を、ページを開いたまま自然な日本語に翻訳。漫画・ウェブトゥーンの吹き出しも翻訳（WTモード）
 // @match        *://*.ridibooks.com/*
 // @match        *://page.kakao.com/*
@@ -747,6 +747,7 @@ ${curLang() === 'ko' ? '- 敬語かタメ口かは、人物の設定やメモで
 - 出力は訳文のみ。前置き、注釈、見出しは一切付けない。
 - 文字化け（漢字・記号・ハングル・英字などがでたらめに混ざった、読めない文字の羅列）は訳さず、原文の文字を一字も変えずにそのまま出す。
 - 機械音声・呪文のような崩れた文や繰り返し、文字の間の空白などの演出は、${l.name}のまま残さず、同じ雰囲気の日本語で再現する。
+- 原文の□・■などの伏せ字（文字が消えていく演出）は、訳でも消えた字に当たる所を□にし、□の数と割合を原文に近づける。消えた字を推測して補わない（読めない所は、訳でも読めないままにする）。□だけの行・ほとんど□の行は、□を残してそのまま出す。
 - 原文を出力に含めない。「原文 -> 訳文」や「原文（訳文）」のような対訳形式にしない。作中のルール文・システムメッセージ・標語・引用文なども含め、${l.name}の文は一文字も残さない（文字化けの羅列だけは例外）。表や記号（| など）の形はそのまま保ち、中の${l.name}だけを日本語にする。`; };
 
   const sysNum = () => OUT_ZH ? sys() + `
@@ -1761,6 +1762,10 @@ ${curLang() === 'ko' ? '- 敬語かタメ口かは、人物の設定やメモで
     }
     return '';
   }
+  // 伏せ字（□など）の割合。原文で字が消えていく演出なのに、訳で□がほとんどない（＝消えた字をAIが補った）段落を見つける
+  const BOX_RE = /[□■▢▯◻◼⬜]/g;
+  const boxRate = t => { const x = String(t || '').replace(/<[^>]+>/g, '').replace(/\s+/g, ''); return x ? (x.match(BOX_RE) || []).length / x.length : 0; };
+  const boxOff = (t, src) => t != null && !!src && boxRate(src) >= 0.15 && boxRate(t) < boxRate(src) * 0.4;
   // メモが上限を超えたら、行の途中ではなく行の区切りで切る（1行まるごと残すか消すか）
   const cutLines = (t, max) => { if (t.length <= max) return t; let o = ''; for (const ln of t.split('\n')) { if ((o ? o.length + 1 : 0) + ln.length > max) break; o += (o ? '\n' : '') + ln; } return o || t.slice(0, max); };
   // ---------- メモの固定の印 ----------
@@ -2968,11 +2973,11 @@ ${bodyHtml}
   const JA_KO = /[\u3040-\u30FF\u4E00-\u9FFF][\uAC00-\uD7A3]|[\uAC00-\uD7A3][\u3040-\u30FF\u4E00-\u9FFF]/;
   const strayKo = (t, src) => t != null && !OUT_X && curLang() === 'ko' && JA_KO.test(stripTags(String(src ? dropGlitch(t, src) : t)));
   // 前の訳より今度の訳のほうがよいか（韓国語が少ない、または同じでずれ・1文字の漏れが直った）
-  const betterTr = (t, old, src) => old == null || leftIn(t, src) < leftIn(old, src) || (leftIn(t, src) <= leftIn(old, src) && ((oddLen(old, src) && !oddLen(t, src)) || (strayKo(old, src) && !strayKo(t, src) && !oddLen(t, src)) || (pronounOff(old, src) && !pronounOff(t, src) && !oddLen(t, src)) || (glossOff(old, src) && !glossOff(t, src) && !oddLen(t, src) && !strayKo(t, src) && !pronounOff(t, src))));
+  const betterTr = (t, old, src) => old == null || leftIn(t, src) < leftIn(old, src) || (leftIn(t, src) <= leftIn(old, src) && ((oddLen(old, src) && !oddLen(t, src)) || (strayKo(old, src) && !strayKo(t, src) && !oddLen(t, src)) || (pronounOff(old, src) && !pronounOff(t, src) && !oddLen(t, src)) || (glossOff(old, src) && !glossOff(t, src) && !oddLen(t, src) && !strayKo(t, src) && !pronounOff(t, src)) || (boxOff(old, src) && !boxOff(t, src) && !strayKo(t, src))));
   // 韓国語が残っている（または訳が抜けた・ずれた・1文字漏れた）段落か
-  const needsFix = (t, src) => t == null || leftIn(t, src) > 0 || oddLen(t, src) || strayKo(t, src) || pronounOff(t, src) || !!glossOff(t, src);
+  const needsFix = (t, src) => t == null || leftIn(t, src) > 0 || oddLen(t, src) || strayKo(t, src) || pronounOff(t, src) || !!glossOff(t, src) || boxOff(t, src);
   // 直したい理由（お知らせと印に出す）
-  const fixWhy = (t, src) => t == null ? '訳なし' : leftIn(t, src) > 0 ? L().name : strayKo(t, src) ? '1文字漏れ' : oddLen(t, src) ? '長さ' : pronounOff(t, src) ? '一人称' : glossOff(t, src) ? '用語' : '';
+  const fixWhy = (t, src) => t == null ? '訳なし' : leftIn(t, src) > 0 ? L().name : strayKo(t, src) ? '1文字漏れ' : oddLen(t, src) ? '長さ' : pronounOff(t, src) ? '一人称' : glossOff(t, src) ? '用語' : boxOff(t, src) ? '伏せ字' : '';
   // 「◯段落は韓国語のまま」：理由がみんな韓国語・訳なしならそのまま。ほかの理由があれば中身を書く（例：直したい段落9個：一人称7・長さ2）
   function badMsg(tr, srcs) {
     const cnt = {};
@@ -2988,7 +2993,7 @@ ${bodyHtml}
     els.forEach((e, i) => {
       const w = fixWhy(tr[i], srcs[i]);
       if (!w || !e.isConnected) return;
-      e.dataset.kztlWhy = w; e.title = '直したい理由：' + (w === '長さ' ? '訳の長さが原文と合わない（抜け・ずれかも）' : w === '一人称' ? '地の文の一人称がメモと違う' : w === '用語' ? '用語集の訳語が入っていない（' + glossOff(tr[i], srcs[i]) + '）' : w === '1文字漏れ' ? '韓国語が1文字まじっている' : w === '訳なし' ? '訳がない' : L().name + 'が残っている');
+      e.dataset.kztlWhy = w; e.title = '直したい理由：' + (w === '長さ' ? '訳の長さが原文と合わない（抜け・ずれかも）' : w === '一人称' ? '地の文の一人称がメモと違う' : w === '用語' ? '用語集の訳語が入っていない（' + glossOff(tr[i], srcs[i]) + '）' : w === '伏せ字' ? '原文の□（消えた字）が、訳では補われている' : w === '1文字漏れ' ? '韓国語が1文字まじっている' : w === '訳なし' ? '訳がない' : L().name + 'が残っている');
       e.style.outline = '2px dotted #e8913a'; e.style.outlineOffset = '2px';
     });
   }
