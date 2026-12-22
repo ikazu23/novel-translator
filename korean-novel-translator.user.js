@@ -4603,6 +4603,7 @@ ${body}</main></body></html>`;
       .cfg-novel[hidden], .cfg-wt[hidden], .wt-work[hidden] { display: none; }
       .wt-work { display: grid; gap: 16px; }
       .cfg .hint { color: var(--mute); font-size: 12px; margin-top: -8px; }
+      .cfg .sheet-help { line-height: 1.7; margin-bottom: 8px; }
       .wtsw { display: flex !important; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 14px; border: 2px solid var(--line); background: var(--bg); cursor: pointer; color: inherit !important; transition: border-color .2s, background .2s; }
       .wtsw.on { border-color: var(--ac); background: rgba(84,101,232,.08); }
       .wtsw-text { flex: 1; display: grid; gap: 2px; }
@@ -4721,7 +4722,8 @@ ${body}</main></body></html>`;
           <label><span class="gloss-title">この作品の用語集</span>（1行に「原語=訳語」。自動では消えない。その話に出てくる語だけ送る） <textarea name="glossWork" placeholder="例：&#10;김독자=キム・ドクジャ&#10;배후성=後見星"></textarea></label>
           <label class="check"><input type="checkbox" name="autoSheet"> 作品メモを自動で作る（人物・一人称・口調を話をまたいで統一）</label>
           <label>作品メモの更新に使うモデル（空欄で既定。ClaudeはHaikuで安く） <input name="sheetModel"></label>
-          <label><span class="sheet-title">この作品のメモ</span>（自動更新・手で直してもOK。行の頭に🔒＝名前・性別・一人称を固定、📌＝行まるごと固定。作品のページで開いたときに表示） <textarea name="sheet"></textarea></label>
+          <label><span class="sheet-title">この作品のメモ</span>（自動更新・手で直してもOK。作品のページで開いたときに表示） <textarea name="sheet"></textarea></label>
+          <div class="hint sheet-help"><b>メモの形</b>：1行に1人（または1語）。「原語=訳語｜性別｜一人称｜話し方などの説明」<br><b>自動の書き直し</b>：話を訳すたびに、AIがメモを書き直す。手で直した内容も書き換わることがある。<br><b>固定の印</b>：行の先頭に印を付けると、その行をAIの書き直しから守る。<br>・<b>🔒</b> 訳語・性別・一人称（1〜3つめの欄）だけを固定。話し方などの説明は自動で更新される。<br>・<b>📌</b> 行全体を固定。一字も変わらない。手で書いた説明をそのまま残したいとき。<br>印の付いた行は、メモの文字数の上限で削られず、AIが消しても元に戻る。印そのものはAIには送らない。<br>例：🔒이서준=イ・ソジュン｜男性｜나=俺／저=僕｜仲間に丁寧語<br>　　📌검은 탑의 주인=黒い塔の主｜男性｜一人称不明｜主人公に皮肉まじりの口調<br><b>用語集との違い</b>：名前の訳だけを決めたいときは、用語集の方が確実（用語集は自動で書き換わらず、メモより優先される）。</div>
           <label>追加の指示・韓国語のサイト用（1行に1つ。作品ごとに書き分けてOK） <textarea name="instructions" placeholder="例：『作品名』主人公ソン・ユハン（男）の一人称は地の文・台詞とも「俺」"></textarea></label>
           <label>追加の指示・中国語のサイト用（起点・晋江など） <textarea name="instructionsZh" placeholder="例：『作品名』主人公（男）の一人称は「俺」"></textarea></label>
           <label>中国語の人名の書き方 <select name="zhNames"><option value="kanji">漢字のまま（林動）</option><option value="kanji1">漢字＋最初だけ読み（林動（リン・ドン））</option><option value="kana">カタカナ（リン・ドン）</option></select></label>
